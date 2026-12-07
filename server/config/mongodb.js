@@ -4,6 +4,9 @@ const IDLE_DISCONNECT_MS = Number(process.env.MONGODB_IDLE_DISCONNECT_MS) > 0
   ? Number(process.env.MONGODB_IDLE_DISCONNECT_MS)
   : 60_000;
 
+const DB_CONNECT_ATTEMPTS = 3;
+const DB_RETRY_DELAYS_MS = [700, 1_400];
+
 let connectionPromise = null;
 let disconnectPromise = null;
 let idleDisconnectTimer = null;
@@ -14,6 +17,14 @@ const clearIdleDisconnectTimer = () => {
     clearTimeout(idleDisconnectTimer);
     idleDisconnectTimer = null;
   }
+};
+
+const delay = (milliseconds) =>
+  new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+const isTransientConnectionError = (error) => {
+  const details = `${error?.name || ""} ${error?.message || ""}`;
+  return /MongooseServerSelectionError|querySrv|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET/i.test(details);
 };
 
 const scheduleIdleDisconnect = () => {
@@ -53,11 +64,12 @@ mongoose.connection.on("error", (error) => {
 /**
  * Connect only when an API request needs MongoDB.
  * Concurrent requests share the same connection attempt.
+ * Short retries absorb transient DNS/network failures during cold starts.
  */
 export const connectDB = async () => {
   clearIdleDisconnectTimer();
 
-  // Do not attempt to reconnect until an in-progress disconnect has completed.
+  // Do not reconnect until an in-progress disconnect has completed.
   if (disconnectPromise) {
     await disconnectPromise;
   }
@@ -71,27 +83,50 @@ export const connectDB = async () => {
   }
 
   if (!connectionPromise) {
-    connectionPromise = mongoose.connect(process.env.MONGO_URI, {
-      serverSelectionTimeoutMS: 8_000,
-      socketTimeoutMS: 45_000,
-      family: 4,
-      maxPoolSize: 5,
-      minPoolSize: 0,
-      maxIdleTimeMS: 30_000,
-    })
-      .then(() => {
-        console.log("✅ Database connected successfully");
+    connectionPromise = (async () => {
+      let lastError;
 
-        // Handles a client disconnecting while MongoDB was still connecting.
-        if (activeDatabaseRequests === 0) {
-          scheduleIdleDisconnect();
+      for (let attempt = 1; attempt <= DB_CONNECT_ATTEMPTS; attempt += 1) {
+        try {
+          await mongoose.connect(process.env.MONGO_URI, {
+            serverSelectionTimeoutMS: 5_000,
+            socketTimeoutMS: 45_000,
+            family: 4,
+            maxPoolSize: 5,
+            minPoolSize: 0,
+            maxIdleTimeMS: 30_000,
+          });
+
+          console.log("✅ Database connected successfully");
+
+          // Handles a client disconnecting while MongoDB was still connecting.
+          if (activeDatabaseRequests === 0) {
+            scheduleIdleDisconnect();
+          }
+
+          return mongoose.connection;
+        } catch (error) {
+          lastError = error;
+
+          const shouldRetry =
+            attempt < DB_CONNECT_ATTEMPTS && isTransientConnectionError(error);
+
+          if (!shouldRetry) {
+            throw error;
+          }
+
+          console.warn(
+            `⚠️ MongoDB connection attempt ${attempt}/${DB_CONNECT_ATTEMPTS} failed; retrying shortly: ${error.message}`
+          );
+
+          await delay(DB_RETRY_DELAYS_MS[attempt - 1] || 1_400);
         }
+      }
 
-        return mongoose.connection;
-      })
-      .finally(() => {
-        connectionPromise = null;
-      });
+      throw lastError;
+    })().finally(() => {
+      connectionPromise = null;
+    });
   }
 
   return connectionPromise;
