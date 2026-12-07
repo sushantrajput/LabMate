@@ -102,16 +102,9 @@ const AppContextProvider = (props) => {
         getDoctosData();
     }, [getDoctosData]);
 
-    // A saved token is revalidated by requesting the user's profile.
-    useEffect(() => {
-        if (token) {
-            loadUserProfileData();
-        } else {
-            setUserData(false);
-        }
-    }, [token]);
+    const loadUserProfileData = useCallback(async () => {
+        if (!token) return;
 
-    const loadUserProfileData = async () => {
         try {
             const { data } = await axios.get(backendUrl + "/api/user/get-profile", {
                 headers: { token },
@@ -126,7 +119,16 @@ const AppContextProvider = (props) => {
             console.error("Failed to load user profile:", error);
             toast.error(error.response?.data?.message || error.message);
         }
-    };
+    }, [backendUrl, token]);
+
+    // A saved token is revalidated by requesting the user's profile.
+    useEffect(() => {
+        if (token) {
+            loadUserProfileData();
+        } else {
+            setUserData(false);
+        }
+    }, [token, loadUserProfileData]);
 
     const value = {
         doctors,
