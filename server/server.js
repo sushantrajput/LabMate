@@ -6,12 +6,24 @@ import connectCloudinary from "./config/cloudinary.js";
 import userRouter from "./routes/userRoute.js";
 import doctorRouter from "./routes/doctorRoute.js";
 import adminRouter from "./routes/adminRoute.js";
+import { stripeWebhook } from "./controllers/paymentController.js";
+import { databaseMiddleware } from "./config/mongodb.js";
 
 const app = express();
 const port = process.env.PORT || 5000;
 
-app.use(express.json());
 app.use(cors());
+
+// Stripe requires the unparsed request body to verify webhook signatures.
+// Keep this route before express.json().
+app.post(
+  "/api/webhooks/stripe",
+  express.raw({ type: "application/json" }),
+  databaseMiddleware,
+  stripeWebhook
+);
+
+app.use(express.json());
 
 // Database-backed APIs connect to MongoDB only when a request reaches them.
 app.use("/api/user", userRouter);

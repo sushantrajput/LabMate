@@ -1,5 +1,6 @@
 import express from 'express';
-import { loginUser, registerUser, getProfile, updateProfile, bookAppointment, listAppointment, cancelAppointment, paymentRazorpay, verifyRazorpay, paymentStripe, verifyStripe } from '../controllers/userController.js';
+import { loginUser, registerUser, getProfile, updateProfile, bookAppointment, listAppointment, cancelAppointment } from '../controllers/userController.js';
+import { paymentRazorpay, verifyRazorpay, paymentStripe, verifyStripe } from '../controllers/paymentController.js';
 import upload from '../middleware/multer.js';
 import authUser from '../middleware/authUser.js';
 import { databaseMiddleware } from '../config/mongodb.js';
@@ -16,6 +17,8 @@ userRouter.post("/update-profile", upload.single('image'), authUser, databaseMid
 userRouter.post("/book-appointment", authUser, databaseMiddleware, bookAppointment);
 userRouter.get("/appointments", authUser, databaseMiddleware, listAppointment);
 userRouter.post("/cancel-appointment", authUser, databaseMiddleware, cancelAppointment);
+
+// Payment endpoints always use the authenticated patient's ID from authUser.
 userRouter.post("/payment-razorpay", authUser, databaseMiddleware, paymentRazorpay);
 userRouter.post("/verifyRazorpay", authUser, databaseMiddleware, verifyRazorpay);
 userRouter.post("/payment-stripe", authUser, databaseMiddleware, paymentStripe);
