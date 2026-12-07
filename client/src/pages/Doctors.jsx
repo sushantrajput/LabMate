@@ -4,7 +4,7 @@ import { AppContext } from '../context/AppContext';
 
 const Doctors = () => {
   const { speciality } = useParams();
-  const { doctors } = useContext(AppContext);
+  const { doctors, doctorsLoading, doctorsError, getDoctosData } = useContext(AppContext);
   const [filteredDocs, setFilteredDocs] = useState([]);
   const [showFilter, setShowFilter] = useState(false);
   const navigate = useNavigate();
@@ -160,14 +160,33 @@ const Doctors = () => {
                   </svg>
                 </div>
                 <h3 className="text-2xl font-bold text-gray-800 mb-2">
-                  {speciality ? `No ${speciality} specialists available` : 'No doctors found'}
+                  {doctorsLoading
+                    ? "Loading doctors..."
+                    : doctorsError
+                      ? "Doctor directory is temporarily unavailable"
+                      : speciality
+                        ? `No ${speciality} specialists available`
+                        : "No doctors available yet"}
                 </h3>
                 <p className="text-gray-600 mb-6 max-w-md mx-auto">
-                  {speciality
-                    ? "We couldn't find any specialists in this category at the moment."
-                    : "We're having trouble loading doctors right now."}
+                  {doctorsLoading
+                    ? "Please wait while we load the doctor directory."
+                    : doctorsError
+                      ? "Please try again. Your account and appointment data are not affected."
+                      : speciality
+                        ? "We couldn't find any specialists in this category at the moment."
+                        : "Doctor profiles will appear here when available."}
                 </p>
-                {speciality && (
+                {doctorsError && (
+                  <button
+                    onClick={() => getDoctosData({ force: true })}
+                    disabled={doctorsLoading}
+                    className="px-6 py-3 bg-gradient-to-r from-blue-600 to-teal-500 text-white font-medium rounded-lg hover:opacity-90 transition disabled:opacity-60"
+                  >
+                    {doctorsLoading ? "Retrying..." : "Try again"}
+                  </button>
+                )}
+                {speciality && !doctorsError && !doctorsLoading && (
                   <button
                     onClick={() => navigate('/doctors')}
                     className="px-6 py-3 bg-gradient-to-r from-blue-600 to-teal-500 text-white font-medium rounded-lg hover:opacity-90 transition"
