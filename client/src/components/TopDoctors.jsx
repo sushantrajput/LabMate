@@ -5,7 +5,7 @@ import { motion } from 'framer-motion';
 
 const TopDoctors = () => {
   const navigate = useNavigate();
-  const { doctors } = useContext(AppContext);
+  const { doctors, doctorsLoading, doctorsError, getDoctosData } = useContext(AppContext);
 
   return (
     // CHANGE HERE: Added 'rounded-3xl' and 'mx-4' to make corners round and visible
@@ -26,7 +26,26 @@ const TopDoctors = () => {
 
         {/* Compact Grid */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          {doctors.slice(0, 4).map((doctor) => (
+          {doctors.length === 0 ? (
+            <div className="col-span-2 md:col-span-4 text-center py-8 text-white">
+              <p className="font-medium">
+                {doctorsLoading
+                  ? "Loading our doctors..."
+                  : doctorsError
+                    ? "Our doctor directory is temporarily unavailable."
+                    : "Doctor profiles will appear here soon."}
+              </p>
+              {doctorsError && (
+                <button
+                  onClick={() => getDoctosData({ force: true })}
+                  disabled={doctorsLoading}
+                  className="mt-3 px-5 py-2 rounded-full border border-white/50 text-white text-sm hover:bg-white hover:text-teal-800 disabled:opacity-60"
+                >
+                  {doctorsLoading ? "Retrying..." : "Try again"}
+                </button>
+              )}
+            </div>
+          ) : doctors.slice(0, 4).map((doctor) => (
             <motion.div
               key={doctor._id}
               whileHover={{ y: -3 }}
