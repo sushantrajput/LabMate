@@ -7,9 +7,13 @@ export const AppContext = createContext();
 
 const DOCTORS_CACHE_KEY = "labmate:doctors:v1";
 const DOCTORS_CACHE_TTL_MS = 5 * 60 * 1000;
+const DOCTORS_FETCH_ATTEMPTS = 3;
+const DOCTORS_RETRY_DELAYS_MS = [800, 1800];
 
-// The doctor directory is public, so cache it locally to avoid waking the API
-// on every page refresh. Stale data can render immediately while a refresh runs.
+const wait = (milliseconds) =>
+    new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+// Keep a previously saved directory available even when the API is waking up.
 const readDoctorsCache = () => {
     try {
         const cached = JSON.parse(localStorage.getItem(DOCTORS_CACHE_KEY) || "null");
@@ -24,9 +28,17 @@ const readDoctorsCache = () => {
     return { doctors: [], savedAt: 0 };
 };
 
+const isRetryableRequestError = (error) => {
+    // No HTTP response usually means a transient network failure or cold start.
+    if (!error.response) return true;
+
+    // Retry transient gateway, service-unavailable and server errors only.
+    return [502, 503, 504].includes(error.response.status);
+};
+
 const AppContextProvider = (props) => {
     const currencySymbol = "₹";
-    const backendUrl = import.meta.env.VITE_BACKEND_URL;
+    const backendUrl = (import.meta.env.VITE_BACKEND_URL || "").replace(/\/+$/, "");
     const { pathname } = useLocation();
 
     const [initialDoctorsCache] = useState(readDoctorsCache);
@@ -35,32 +47,56 @@ const AppContextProvider = (props) => {
     const doctorsSavedAtRef = useRef(initialDoctorsCache.savedAt);
     const doctorsRequestRef = useRef(null);
 
+    const [doctorsLoading, setDoctorsLoading] = useState(false);
+    const [doctorsError, setDoctorsError] = useState(false);
+
     const [token, setToken] = useState(localStorage.getItem("token") || "");
     const [userData, setUserData] = useState(false);
     const [showLogin, setShowLogin] = useState(false);
 
-    // Fetch public doctor data only when the cache is stale or a refresh is forced.
+    // Public doctor data is fetched only when needed, cached for five minutes,
+    // and shared between components so simultaneous consumers make one request.
     const getDoctosData = useCallback(async ({ force = false } = {}) => {
         const cacheIsFresh =
             doctorsSavedAtRef.current > 0 &&
             Date.now() - doctorsSavedAtRef.current < DOCTORS_CACHE_TTL_MS;
 
         if (!force && cacheIsFresh) {
+            setDoctorsError(false);
             return doctorsRef.current;
         }
 
-        // Avoid duplicate requests when components ask for the list together.
         if (doctorsRequestRef.current) {
             return doctorsRequestRef.current;
         }
 
+        setDoctorsError(false);
+        // Keep showing cached results while refreshing them in the background.
+        if (doctorsRef.current.length === 0) {
+            setDoctorsLoading(true);
+        }
+
         const request = (async () => {
-            try {
-                const { data } = await axios.get(backendUrl + "/api/doctor/list");
+            let lastError = null;
 
-                if (data.success && Array.isArray(data.doctors)) {
+            for (let attempt = 1; attempt <= DOCTORS_FETCH_ATTEMPTS; attempt += 1) {
+                try {
+                    if (!backendUrl) {
+                        throw new Error("VITE_BACKEND_URL is not configured in the Vercel project.");
+                    }
+
+                    const { data } = await axios.get(
+                        `${backendUrl}/api/doctor/list`,
+                        { timeout: 15000 }
+                    );
+
+                    if (!data?.success || !Array.isArray(data.doctors)) {
+                        const responseError = new Error(data?.message || "Doctor list request failed.");
+                        responseError.response = { status: 503, data };
+                        throw responseError;
+                    }
+
                     const savedAt = Date.now();
-
                     doctorsRef.current = data.doctors;
                     doctorsSavedAtRef.current = savedAt;
                     setDoctors(data.doctors);
@@ -70,22 +106,41 @@ const AppContextProvider = (props) => {
                             DOCTORS_CACHE_KEY,
                             JSON.stringify({ doctors: data.doctors, savedAt })
                         );
-                    } catch (error) {
-                        // The app still works when browser storage is unavailable/full.
-                        console.warn("Unable to save the doctors cache:", error);
+                    } catch (storageError) {
+                        // Browser storage can be disabled or full; the live response still works.
+                        console.warn("Unable to save the doctors cache:", storageError);
                     }
 
+                    setDoctorsError(false);
                     return data.doctors;
-                }
+                } catch (error) {
+                    lastError = error;
 
-                toast.error(data.message || "Unable to load doctors");
-                return doctorsRef.current;
-            } catch (error) {
-                console.error("Failed to load doctors:", error);
-                toast.error(error.response?.data?.message || error.message);
-                // Keep displaying the last cached list if the API is temporarily unavailable.
-                return doctorsRef.current;
+                    if (
+                        attempt === DOCTORS_FETCH_ATTEMPTS ||
+                        !isRetryableRequestError(error)
+                    ) {
+                        break;
+                    }
+
+                    console.warn(
+                        `Doctor directory request failed (attempt ${attempt}/${DOCTORS_FETCH_ATTEMPTS}); retrying.`,
+                        error.message
+                    );
+
+                    await wait(DOCTORS_RETRY_DELAYS_MS[attempt - 1] || 1800);
+                }
             }
+
+            // Keep stale cached doctors visible. Only show a retry state if no
+            // usable copy exists; transient errors should not trigger a toast.
+            setDoctorsError(doctorsRef.current.length === 0);
+            console.warn(
+                "Doctor directory is temporarily unavailable; cached data was retained.",
+                lastError?.response?.data?.message || lastError?.message
+            );
+
+            return doctorsRef.current;
         })();
 
         doctorsRequestRef.current = request;
@@ -96,11 +151,11 @@ const AppContextProvider = (props) => {
             if (doctorsRequestRef.current === request) {
                 doctorsRequestRef.current = null;
             }
+            setDoctorsLoading(false);
         }
     }, [backendUrl]);
 
-    // Fetch the public doctor directory only on pages that actually display it.
-    // Other pages (About, Contact, Profile, Appointments, etc.) do not wake the API.
+    // Only pages that display doctor information should request the public list.
     useEffect(() => {
         const needsDoctors =
             pathname === "/" ||
@@ -117,7 +172,7 @@ const AppContextProvider = (props) => {
         if (!token) return;
 
         try {
-            const { data } = await axios.get(backendUrl + "/api/user/get-profile", {
+            const { data } = await axios.get(`${backendUrl}/api/user/get-profile`, {
                 headers: { token },
             });
 
@@ -132,7 +187,7 @@ const AppContextProvider = (props) => {
         }
     }, [backendUrl, token]);
 
-    // A saved token is revalidated by requesting the user's profile.
+    // Revalidate an existing session without loading other private feature data.
     useEffect(() => {
         if (token) {
             loadUserProfileData();
@@ -143,6 +198,8 @@ const AppContextProvider = (props) => {
 
     const value = {
         doctors,
+        doctorsLoading,
+        doctorsError,
         getDoctosData,
         currencySymbol,
         backendUrl,
