@@ -3,7 +3,6 @@ import cors from "cors";
 import "dotenv/config";
 import mongoose from "mongoose";
 import connectCloudinary from "./config/cloudinary.js";
-import { databaseMiddleware } from "./config/mongodb.js";
 import userRouter from "./routes/userRoute.js";
 import doctorRouter from "./routes/doctorRoute.js";
 import adminRouter from "./routes/adminRoute.js";
@@ -15,9 +14,9 @@ app.use(express.json());
 app.use(cors());
 
 // Database-backed APIs connect to MongoDB only when a request reaches them.
-app.use("/api/user", databaseMiddleware, userRouter);
-app.use("/api/doctor", databaseMiddleware, doctorRouter);
-app.use("/api/admin", databaseMiddleware, adminRouter);
+app.use("/api/user", userRouter);
+app.use("/api/doctor", doctorRouter);
+app.use("/api/admin", adminRouter);
 
 app.get("/", (req, res) => {
   res.send("API Working");
