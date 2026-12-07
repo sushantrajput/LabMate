@@ -1,6 +1,7 @@
 import { createContext, useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import axios from "axios";
+import { useLocation } from "react-router-dom";
 
 export const AppContext = createContext();
 
@@ -26,6 +27,7 @@ const readDoctorsCache = () => {
 const AppContextProvider = (props) => {
     const currencySymbol = "₹";
     const backendUrl = import.meta.env.VITE_BACKEND_URL;
+    const { pathname } = useLocation();
 
     const [initialDoctorsCache] = useState(readDoctorsCache);
     const [doctors, setDoctors] = useState(initialDoctorsCache.doctors);
@@ -97,10 +99,19 @@ const AppContextProvider = (props) => {
         }
     }, [backendUrl]);
 
-    // Restore a recent cached list immediately; fetch from the API only if stale.
+    // Fetch the public doctor directory only on pages that actually display it.
+    // Other pages (About, Contact, Profile, Appointments, etc.) do not wake the API.
     useEffect(() => {
-        getDoctosData();
-    }, [getDoctosData]);
+        const needsDoctors =
+            pathname === "/" ||
+            pathname === "/doctors" ||
+            pathname.startsWith("/doctors/") ||
+            pathname.startsWith("/appointment/");
+
+        if (needsDoctors) {
+            getDoctosData();
+        }
+    }, [pathname, getDoctosData]);
 
     const loadUserProfileData = useCallback(async () => {
         if (!token) return;
