@@ -9,7 +9,7 @@ import { motion } from 'framer-motion'
 
 const Appointment = () => {
     const { docId } = useParams()
-    const { doctors, currencySymbol, backendUrl, token, getDoctosData } = useContext(AppContext)
+    const { doctors, doctorsLoading, doctorsError, currencySymbol, backendUrl, token, getDoctosData } = useContext(AppContext)
     const daysOfWeek = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']
 
     const [docInfo, setDocInfo] = useState(false)
@@ -106,14 +106,34 @@ const Appointment = () => {
     useEffect(() => {
         if (doctors.length > 0) {
             fetchDocInfo()
+        } else if (!doctorsLoading) {
+            setIsLoading(false)
         }
-    }, [doctors, docId])
+    }, [doctors, docId, doctorsLoading])
 
     useEffect(() => {
         if (docInfo) {
             getAvailableSolts()
         }
     }, [docInfo])
+
+    if (doctorsError && !docInfo && !doctorsLoading) {
+        return (
+            <div className="min-h-screen flex flex-col items-center justify-center text-center px-4 bg-gradient-to-br from-blue-50 to-white">
+                <h2 className="text-2xl font-semibold text-gray-800 mb-2">Doctor details are temporarily unavailable</h2>
+                <p className="text-gray-600 mb-5">Please try again. Your account and appointment data are not affected.</p>
+                <button
+                    onClick={() => {
+                        setIsLoading(true)
+                        getDoctosData({ force: true })
+                    }}
+                    className="px-6 py-3 rounded-full bg-blue-600 text-white font-medium hover:bg-blue-700 transition"
+                >
+                    Try again
+                </button>
+            </div>
+        )
+    }
 
     if (isLoading) {
         return (
